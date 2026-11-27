@@ -1,0 +1,59 @@
+name: Agente Shooting
+
+# Repo agente-shooting, file .github/workflows/shooting.yml (versione 2 del 27/11/2026, scheda 60).
+# Legge i risultati ISSF e li scrive nel database Notion "🎯 Agente Shooting".
+#   dry_run = true  -> solo prova: non scrive su Notion (predefinito, per sicurezza)
+#   dry_run = false -> scrive le righe nuove (mai modifiche o cancellazioni)
+# Rapporto e CSV di controllo negli Artifacts "rapporto-shooting".
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Solo prova (non scrive su Notion)?"
+        type: choice
+        options: ["true", "false"]
+        default: "true"
+      solo_gara:
+        description: "Numero di una sola gara ISSF (es. 3280). Vuoto = tutte"
+        type: string
+        default: ""
+
+# un lancio alla volta: due lanci insieme scriverebbero doppioni
+concurrency:
+  group: agente-shooting
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150     # primo caricamento: circa 9.000 righe, 60-80 minuti
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+
+      - name: Agente Shooting
+        shell: bash          # così un errore dello script colora di rosso il passaggio
+        env:
+          NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}
+          NOTION_DATABASE_ID: ${{ secrets.NOTION_DATABASE_ID }}
+          DRY_RUN: ${{ inputs.dry_run }}    # il cron dovrà passare "dry_run":"false" (lezione della scherma)
+          TEMPO_MAX_MINUTI: "130"
+        run: |
+          if [ -n "${{ inputs.solo_gara }}" ]; then
+            python -u scrape_shooting.py --solo-gara "${{ inputs.solo_gara }}"
+          else
+            python -u scrape_shooting.py
+          fi
+
+      - name: Conserva il rapporto e il CSV (Artifacts in fondo alla pagina del lancio)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rapporto-shooting
+          path: |
+            rapporto_shooting.txt
+            prova_shooting.csv
+          if-no-files-found: ignore
