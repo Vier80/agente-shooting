@@ -1,0 +1,5 @@
+# Gare ISSF da leggere anche se non compaiono nel calendario dell'anno in corso
+# (il sito mostra solo l'anno corrente). Un numero per riga, preso dall'indirizzo
+# https://www.issf-sports.org/competitions/<numero>. Il testo dopo # è un commento.
+# Esempio, da attivare a gennaio 2027 togliendo il #:
+# 3518   # Finale di Coppa del Mondo, Roma, 3-8/12/2026
