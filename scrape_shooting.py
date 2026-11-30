@@ -1,6 +1,12 @@
 #!/usr/bin/env python3
 """Agente Shooting – risultati ISSF -> Notion (scheda 60)
 
+Versione 0.3.2 (30/11/2026): squadre miste del PDF corrette
+  - nome della squadra anche senza numero ("CHINESE TAIPEI", "OMAN");
+  - Fin = 0 (coppie non finaliste) NON è una finale;
+  - componenti scritti con il solo cognome ("YECHSHENKO,  1201") letti lo stesso;
+  - intestazione "Classification: ..." spezzata su due righe: la specialità si prende dalla riga dopo;
+    nel rapporto le intestazioni incomplete (per lo skeet donne di Doha).
 Versione 0.3.1 (30/11/2026): il campo "solo_gara" accetta anche testo come "solo_gara = 3375"
   (si prende il numero) e, se la gara non c'è nel calendario, lo script lo dice chiaramente.
 Versione 0.3 (30/11/2026): lettore del PDF corretto sul Results Book vero di Doha
@@ -355,8 +361,8 @@ def leggi_pagina_risultati(html):
 RE_CLASSIFICA = re.compile(r"Classification:\s*(.+?)\s*-\s*(TRAP|SKEET)\b", re.I)
 RE_COLONNE = re.compile(r"^Pos\.?\s+Name\b(.*)$", re.I)
 RE_TIRATORE = re.compile(r"^(\d+)?\s*([^\d,]+?),\s*([^\d]+?)\s*R?(\d{3,5})\s+([A-Z]{3})\s+([\d\s]*\d)?\s*(.*)$")
-RE_SQUADRA = re.compile(r"^(\d+)\s+([A-Z][A-Z .'\-]*?\s\d)\s+([A-Z]{3})\s+([\d\s]*\d)\s*(.*)$")
-RE_MEMBRO = re.compile(r"^([^\d,]+?),\s*([^\d]+?)\s*R?(\d{3,5})\b")
+RE_SQUADRA = re.compile(r"^(\d+)\s+([A-Z][A-Z .'\-]*?(?:\s\d)?)\s+([A-Z]{3})\s+([\d\s]*\d)\s*(.*)$")
+RE_MEMBRO = re.compile(r"^([^\d,]+?),\s*([^\d]*?)\s*R?(\d{3,5})\b")
 
 
 def specialita_pdf(categoria, arma):
@@ -384,13 +390,29 @@ def leggi_pdf(contenuto):
     diagnosi: intestazioni trovate e righe non riconosciute (per il rapporto).
     """
     import pdfplumber                                   # installato dal workflow (requirements.txt)
-    blocchi, diagnosi = {}, {"intestazioni": [], "non_lette": [], "sospette": []}
+    blocchi, diagnosi = {}, {"intestazioni": [], "non_lette": [], "sospette": [], "incomplete": []}
     attuale, n_serie = None, 5
+    sospesa, attesa = None, 0          # intestazione senza TRAP/SKEET: la specialità può essere nella riga dopo
     with pdfplumber.open(io.BytesIO(contenuto)) as pdf:
         for pagina in pdf.pages:
             for riga in (pagina.extract_text() or "").splitlines():
                 riga = pulisci(riga)
                 m = RE_CLASSIFICA.search(riga)
+                if not m and sospesa and attesa > 0:
+                    # intestazione spezzata: "Classification: Women -" e, nella riga dopo, "SKEET"
+                    a = re.search(r"\b(TRAP|SKEET)\b", riga)
+                    attesa -= 1
+                    if a and len(riga) < 40:
+                        m = re.match(r"(.+?)\s*-?\s*$", sospesa)
+                        riga_finta = f"Classification: {m.group(1)} - {a.group(1)}"
+                        m = RE_CLASSIFICA.search(riga_finta)
+                        sospesa = None
+                if not m and "Classification" in riga and not RE_CLASSIFICA.search(riga):
+                    t = re.search(r"Classification:?\s*(.*)$", riga).group(1)
+                    sospesa, attesa = (t or "?"), 2
+                    if riga not in diagnosi["incomplete"]:
+                        diagnosi["incomplete"].append(riga)
+                    continue
                 if m:
                     voce = f"{m.group(1)} - {m.group(2).upper()}"
                     if voce not in diagnosi["intestazioni"]:
@@ -425,7 +447,7 @@ def leggi_pdf(contenuto):
                     continue
                 mm = RE_MEMBRO.match(riga)
                 if squadra and mm and righe:
-                    righe[-1]["membri"].append(f"{mm.group(1).strip()} {mm.group(2).strip()}")
+                    righe[-1]["membri"].append(pulisci(f"{mm.group(1)} {mm.group(2)}"))   # anche con il solo cognome
                     continue
                 if re.match(r"^\d+\s", riga) and len(diagnosi["non_lette"]) < 30:
                     diagnosi["non_lette"].append(riga)
@@ -445,6 +467,8 @@ def righe_da_pdf(blocchi):
         for r in righe:
             qua = r["resto"][0] if r["resto"] else ""
             fn = r["resto"][1] if len(r["resto"]) > 1 else ""
+            if fn and float(fn) == 0:
+                fn = ""                                 # Fin = 0: coppia (o tiratore) non finalista
             base = {"nome": r["nome"], "noc": r["noc"], "id_issf": "", "squadra": r["squadra"],
                     "membri": " / ".join(r["membri"]), "id_membri": "",
                     "note": pulisci(("da PDF " + r["note"]).strip())}
@@ -647,6 +671,8 @@ def esegui(solo_gara=None):
                 log(f"    riga non riconosciuta: {riga}")
             for riga in diagnosi["sospette"]:
                 log(f"    riga con TRAP/SKEET che non è un'intestazione: {riga}")
+            for riga in diagnosi["incomplete"]:
+                log(f"    intestazione incompleta: {riga}")
             for (evento, genere, fase), righe in righe_da_pdf(blocchi).items():
                 pezzi.append((evento, genere, fase, "", righe, libro))   # [DA VERIFICARE] date nel PDF
         else:
@@ -720,7 +746,7 @@ def main():
     ap.add_argument("--da-file", help="pagina risultati salvata da analizzare (collaudo senza rete)")
     ap.add_argument("--da-pdf", help="Results Book PDF salvato da analizzare (collaudo senza rete)")
     args = ap.parse_args()
-    log(f"Agente Shooting 0.3.1 · {'SOLO PROVA (non scrive su Notion)' if DRY_RUN else 'SCRITTURA su Notion'}"
+    log(f"Agente Shooting 0.3.2 · {'SOLO PROVA (non scrive su Notion)' if DRY_RUN else 'SCRITTURA su Notion'}"
         f" · {datetime.now():%d/%m/%Y %H:%M}")
     if args.da_file:
         intest, righe = leggi_pagina_risultati(Path(args.da_file).read_text(encoding="utf-8"))
