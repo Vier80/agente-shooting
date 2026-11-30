@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Agente Shooting – risultati ISSF -> Notion (scheda 60)
 
+Versione 0.3.1 (30/11/2026): il campo "solo_gara" accetta anche testo come "solo_gara = 3375"
+  (si prende il numero) e, se la gara non c'è nel calendario, lo script lo dice chiaramente.
 Versione 0.3 (30/11/2026): lettore del PDF corretto sul Results Book vero di Doha
   - squadre miste scritte "Mix Team - W/M" (prima si cercava solo "Mixed");
   - nome attaccato al pettorale ("Farrukh1175") e pettorale con la R davanti ("R1102");
@@ -596,6 +598,11 @@ def esegui(solo_gara=None):
 
     gare = elenco_gare()
     log(f"Gare trovate nel calendario ISSF (anno in corso + gare_extra.txt): {len(gare)}")
+    if solo_gara and not any(g["id"] == solo_gara for g in gare):
+        log(f"ERRORE: la gara {solo_gara} non è nel calendario ISSF dell'anno in corso. Controlla il numero "
+            "(è quello nell'indirizzo https://www.issf-sports.org/competitions/<numero>) oppure aggiungilo "
+            "a gare_extra.txt.")
+        return 1
     uscita, senza_pagine, scritte, errori = [], [], 0, 0
     for g in sorted(gare, key=lambda x: (x["inizio"] or "9999", x["id"])):
         if solo_gara and g["id"] != str(solo_gara):
@@ -713,7 +720,7 @@ def main():
     ap.add_argument("--da-file", help="pagina risultati salvata da analizzare (collaudo senza rete)")
     ap.add_argument("--da-pdf", help="Results Book PDF salvato da analizzare (collaudo senza rete)")
     args = ap.parse_args()
-    log(f"Agente Shooting 0.3 · {'SOLO PROVA (non scrive su Notion)' if DRY_RUN else 'SCRITTURA su Notion'}"
+    log(f"Agente Shooting 0.3.1 · {'SOLO PROVA (non scrive su Notion)' if DRY_RUN else 'SCRITTURA su Notion'}"
         f" · {datetime.now():%d/%m/%Y %H:%M}")
     if args.da_file:
         intest, righe = leggi_pagina_risultati(Path(args.da_file).read_text(encoding="utf-8"))
@@ -730,7 +737,16 @@ def main():
         for riga in diagnosi["non_lette"]:
             log(f"  non riconosciuta: {riga}")
         return 0
-    return esegui(args.solo_gara)
+    solo_gara = None
+    if args.solo_gara and args.solo_gara.strip():
+        # tiene solo il numero: "3375", " 3375 " e "solo_gara = 3375" valgono tutti 3375
+        numero = re.search(r"\d+", args.solo_gara)
+        if not numero:
+            log(f"ERRORE: nel campo solo_gara c'è «{args.solo_gara}», ma serve il numero della gara (es. 3375).")
+            return 1
+        solo_gara = numero.group(0)
+        log(f"Solo la gara {solo_gara}")
+    return esegui(solo_gara)
 
 
 if __name__ == "__main__":
