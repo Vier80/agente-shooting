@@ -1,10 +1,12 @@
 name: Agente Shooting
 
-# Repo agente-shooting, file .github/workflows/shooting.yml (versione 2 del 27/11/2026, scheda 60).
+# Repo agente-shooting, file .github/workflows/shooting.yml (versione 3 del 30/11/2026, scheda 60).
 # Legge i risultati ISSF e li scrive nel database Notion "🎯 Agente Shooting".
 #   dry_run = true  -> solo prova: non scrive su Notion (predefinito, per sicurezza)
 #   dry_run = false -> scrive le righe nuove (mai modifiche o cancellazioni)
+#   elo     = true  -> (solo nei lanci veri) alla fine avvia "ELO Shooting" nel repo map-q-la28
 # Rapporto e CSV di controllo negli Artifacts "rapporto-shooting".
+# Storia: v2 (27/11) input dry_run; v3 (30/11) NOVITÀ: input "elo" e passaggio finale che avvia l'ELO.
 on:
   workflow_dispatch:
     inputs:
@@ -17,6 +19,11 @@ on:
         description: "Numero di una sola gara ISSF (es. 3280). Vuoto = tutte"
         type: string
         default: ""
+      elo:
+        description: "Alla fine avvia il calcolo ELO (solo nei lanci veri)?"
+        type: choice
+        options: ["true", "false"]
+        default: "true"
 
 # un lancio alla volta: due lanci insieme scriverebbero doppioni
 concurrency:
@@ -57,3 +64,28 @@ jobs:
             rapporto_shooting.txt
             prova_shooting.csv
           if-no-files-found: ignore
+
+      # ------------------------------------------------------------------ NOVITÀ v3
+      - name: Avvia il calcolo ELO (workflow "ELO Shooting" nel repo map-q-la28)
+        # Solo nei lanci veri e se elo non è "false". Parte anche se l'agente ha avuto errori parziali:
+        # l'ELO si ricalcola da zero su quello che c'è in Notion ("!cancelled()" = sempre, tranne se
+        # il lancio è stato annullato a mano). format('{0}', ...) trasforma il valore in testo.
+        if: ${{ !cancelled() && format('{0}', inputs.dry_run) == 'false' && format('{0}', inputs.elo) != 'false' }}
+        env:
+          # token con permesso "Actions: Read and write" sul repo map-q-la28 (lo stesso della scherma)
+          PAGES_TOKEN: ${{ secrets.PAGES_TOKEN }}
+        run: |
+          if [ -z "$PAGES_TOKEN" ]; then
+            echo "ATTENZIONE: il segreto PAGES_TOKEN non c'è, quindi il calcolo ELO non parte."
+            echo "Lancialo a mano: repo map-q-la28 -> Actions -> ELO Shooting -> Run workflow, senza spunta su solo_prova."
+            exit 1
+          fi
+          if GH_TOKEN="$PAGES_TOKEN" gh workflow run elo-shooting.yml \
+               --repo "${{ github.repository_owner }}/map-q-la28" \
+               -f solo_prova=false; then
+            echo "Ho avviato 'ELO Shooting' nel repo map-q-la28 (map-q-la28 -> Actions -> ELO Shooting)."
+          else
+            echo "ATTENZIONE: non sono riuscito ad avviare 'ELO Shooting'."
+            echo "Cause probabili: al token PAGES_TOKEN manca 'Actions: Read and write' su map-q-la28, oppure è scaduto."
+            exit 1
+          fi
